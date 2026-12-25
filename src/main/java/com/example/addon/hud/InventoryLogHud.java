@@ -8,10 +8,10 @@ import meteordevelopment.meteorclient.systems.hud.HudElementInfo;
 import meteordevelopment.meteorclient.systems.hud.HudRenderer;
 import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -83,9 +83,9 @@ public class InventoryLogHud extends HudElement
 
         Map<Item, Integer> currentInventory = new HashMap<>();
 
-        for (int i = 0; i < mc.player.getInventory().size(); i++)
+        for (int i = 0; i < mc.player.getInventory().getContainerSize(); i++)
         {
-            ItemStack stack = mc.player.getInventory().getStack(i);
+            ItemStack stack = mc.player.getInventory().getItem(i);
 
             if (stack.isEmpty())
             {
@@ -95,9 +95,9 @@ public class InventoryLogHud extends HudElement
             Item item = stack.getItem();
             currentInventory.put(item, currentInventory.getOrDefault(item, 0) + stack.getCount());
 
-            if (stack.get(DataComponentTypes.CUSTOM_NAME) != null)
+            if (stack.get(DataComponents.CUSTOM_NAME) != null)
             {
-                nameCache.put(item, stack.getName().getString());
+                nameCache.put(item, stack.getHoverName().getString());
             }
         }
 
@@ -146,17 +146,19 @@ public class InventoryLogHud extends HudElement
             }
         }
 
-        String displayName = nameCache.getOrDefault(item, item.getName().getString());
+        String displayName = item.getDefaultInstance().getHoverName().getString();
 
         if (useCustomNames.get() && mc.player != null)
         {
-            for (int i = 0; i < mc.player.getInventory().size(); i++)
-            {
-                ItemStack stack = mc.player.getInventory().getStack(i);
+            displayName = nameCache.getOrDefault(item, displayName);
 
-                if (stack.getItem() == item && stack.get(DataComponentTypes.CUSTOM_NAME) != null)
+            for (int i = 0; i < mc.player.getInventory().getContainerSize(); i++)
+            {
+                ItemStack stack = mc.player.getInventory().getItem(i);
+
+                if (stack.getItem() == item && stack.get(DataComponents.CUSTOM_NAME) != null)
                 {
-                    displayName = stack.getName().getString();
+                    displayName = stack.getHoverName().getString();
                     nameCache.put(item, displayName);
                     break;
                 }
@@ -185,6 +187,8 @@ public class InventoryLogHud extends HudElement
         double currentWidth = 0;
         double currentHeight = 0;
         float s = scaleSetting.get().floatValue();
+        double textHeight = renderer.textHeight(true, s);
+        double rowHeight = Math.max(20 * s, textHeight);
 
         for (int i = 0; i < renderList.size(); i++)
         {
@@ -207,29 +211,29 @@ public class InventoryLogHud extends HudElement
             String nameText = change.displayName;
             String amountText = " x" + change.amount;
 
-            double rowOffset = i * (20 * s);
+            double rowOffset = i * rowHeight;
             double renderX = x;
             double renderY = y + rowOffset;
 
-            renderer.item(change.item.getDefaultStack(), (int) renderX, (int) renderY, s, true);
+            renderer.item(change.item.getDefaultInstance(), (int) renderX, (int) (renderY + (rowHeight - 16 * s) / 2), s, true);
 
             double textStartX = renderX + (20 * s);
-            double textY = renderY + (5 * s);
+            double textY = renderY + (rowHeight - textHeight) / 2;
 
-            renderer.text(prefix, textStartX, textY, statusColor, true);
-            double nextX = textStartX + renderer.textWidth(prefix, true);
+            renderer.text(prefix, textStartX, textY, statusColor, true, s);
+            double nextX = textStartX + renderer.textWidth(prefix, true, s);
 
             if (!iconOnly.get())
             {
-                renderer.text(nameText, nextX, textY, whiteColor, true);
-                nextX += renderer.textWidth(nameText, true);
+                renderer.text(nameText, nextX, textY, whiteColor, true, s);
+                nextX += renderer.textWidth(nameText, true, s);
             }
 
-            renderer.text(amountText, nextX, textY, statusColor, true);
-            double rowWidth = nextX + renderer.textWidth(amountText, true) - x;
+            renderer.text(amountText, nextX, textY, statusColor, true, s);
+            double rowWidth = nextX + renderer.textWidth(amountText, true, s) - x;
 
             currentWidth = Math.max(currentWidth, rowWidth);
-            currentHeight += (20 * s);
+            currentHeight += rowHeight;
         }
 
         if (renderList.isEmpty())

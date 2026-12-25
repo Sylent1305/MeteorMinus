@@ -11,23 +11,24 @@ import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.meteorclient.utils.render.color.Color;
 import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.client.gui.screen.ingame.MerchantScreen;
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.component.type.ItemEnchantmentsComponent;
-import net.minecraft.entity.passive.VillagerEntity;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.network.packet.c2s.play.SelectMerchantTradeC2SPacket;
-import net.minecraft.screen.MerchantScreenHandler;
-import net.minecraft.screen.slot.SlotActionType;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.text.Style;
-import net.minecraft.text.Text;
-import net.minecraft.util.Formatting;
-import net.minecraft.util.Hand;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.village.TradeOffer;
+import net.minecraft.client.gui.screens.inventory.MerchantScreen;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.network.protocol.game.ServerboundSelectTradePacket;
+import net.minecraft.world.inventory.MerchantMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.Component;
+import net.minecraft.ChatFormatting;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.phys.EntityHitResult;
 
 import java.util.List;
 
@@ -71,7 +72,7 @@ public class VillagerReroller extends Module {
         .build());
 
     private BlockPos stationPos;
-    private VillagerEntity targetVillager;
+    private Villager targetVillager;
     private State state = State.IDLE;
     private int ticksPassed = 0;
     private int interactAttempts = 0;
@@ -91,9 +92,9 @@ public class VillagerReroller extends Module {
     @EventHandler
     private void onTick(TickEvent.Post event) {
         if (pausedForPrice) {
-            if (mc.options.attackKey.isPressed()) {
+            if (mc.options.keyAttack.isDown()) {
                 pausedForPrice = false;
-                mc.player.closeHandledScreen();
+                mc.player.closeContainer();
                 state = State.BREAKING;
                 ChatUtils.info("Continuing reroll...");
             }
@@ -111,19 +112,16 @@ public class VillagerReroller extends Module {
     }
 
     private void handleBreakingState() {
-        if (mc.currentScreen != null) {
-            mc.player.closeHandledScreen();
+        if (mc.gui.screen() != null) {
+            mc.player.closeContainer();
             return;
         }
 
-        if (mc.world.getBlockState(stationPos).isAir()) {
+        if (mc.level.getBlockState(stationPos).isAir()) {
             state = State.PLACING;
             ticksPassed = 0;
         } else {
-            Rotations.rotate(Rotations.getYaw(stationPos), Rotations.getPitch(stationPos), () -> {
-                mc.interactionManager.updateBlockBreakingProgress(stationPos, Direction.UP);
-                mc.player.swingHand(Hand.MAIN_HAND);
-            });
+            Rotations.rotate(Rotations.getYaw(stationPos), Rotations.getPitch(stationPos), () -> BlockUtils.breakBlock(stationPos, true));
         }
     }
 
@@ -138,7 +136,7 @@ public class VillagerReroller extends Module {
             return;
         }
 
-        if (BlockUtils.place(stationPos, Hand.MAIN_HAND, slot, true, 0, true, true, false)) {
+        if (BlockUtils.place(stationPos, InteractionHand.MAIN_HAND, slot, true, 0, true, true, false)) {
             state = State.INTERACTING;
             ticksPassed = 0;
             interactAttempts = 0;
@@ -147,7 +145,7 @@ public class VillagerReroller extends Module {
 
     private void handleInteractingState() {
         ticksPassed++;
-        if (mc.currentScreen instanceof MerchantScreen) {
+        if (mc.gui.screen() instanceof MerchantScreen) {
             state = State.CHECKING;
             ticksPassed = 0;
             return;
@@ -155,7 +153,7 @@ public class VillagerReroller extends Module {
 
         if (ticksPassed > 20 && ticksPassed % 15 == 0) {
             Rotations.rotate(Rotations.getYaw(targetVillager), Rotations.getPitch(targetVillager), () -> {
-                mc.interactionManager.interactEntity(mc.player, targetVillager, Hand.MAIN_HAND);
+                mc.gameMode.interact(mc.player, targetVillager, new EntityHitResult(targetVillager, targetVillager.getBoundingBox().getCenter()), InteractionHand.MAIN_HAND);
                 interactAttempts++;
             });
         }
@@ -165,29 +163,29 @@ public class VillagerReroller extends Module {
 
     private void handleCheckingState() {
         ticksPassed++;
-        if (mc.player.currentScreenHandler instanceof MerchantScreenHandler handler) {
-            if (!handler.getRecipes().isEmpty()) {
+        if (mc.player.containerMenu instanceof MerchantMenu handler) {
+            if (!handler.getOffers().isEmpty()) {
                 processTrades(handler);
             } else if (ticksPassed > 60) {
-                mc.player.closeHandledScreen();
+                mc.player.closeContainer();
                 state = State.INTERACTING;
             }
         }
     }
 
-    private void processTrades(MerchantScreenHandler handler) {
-        for (int i = 0; i < handler.getRecipes().size(); i++) {
-            TradeOffer offer = handler.getRecipes().get(i);
-            ItemStack book = offer.getSellItem();
-            if (!book.isOf(Items.ENCHANTED_BOOK)) continue;
+    private void processTrades(MerchantMenu handler) {
+        for (int i = 0; i < handler.getOffers().size(); i++) {
+            MerchantOffer offer = handler.getOffers().get(i);
+            ItemStack book = offer.getResult();
+            if (!(book.getItem() == Items.ENCHANTED_BOOK)) continue;
 
-            ItemEnchantmentsComponent enchants = book.get(DataComponentTypes.STORED_ENCHANTMENTS);
+            ItemEnchantments enchants = book.get(DataComponents.STORED_ENCHANTMENTS);
             if (enchants == null) continue;
 
-            for (var entry : enchants.getEnchantmentEntries()) {
+            for (var entry : enchants.entrySet()) {
                 String foundName = entry.getKey().value().description().getString();
                 int foundLevel = entry.getIntValue();
-                int price = offer.getOriginalFirstBuyItem().getCount();
+                int price = offer.getBaseCostA().getCount();
 
                 for (String config : targetList.get()) {
                     if (evaluateTrade(config, foundName, foundLevel, price, i, handler)) return;
@@ -197,11 +195,11 @@ public class VillagerReroller extends Module {
             }
         }
 
-        mc.player.closeHandledScreen();
+        mc.player.closeContainer();
         state = State.BREAKING;
     }
 
-    private boolean evaluateTrade(String config, String name, int level, int price, int index, MerchantScreenHandler handler) {
+    private boolean evaluateTrade(String config, String name, int level, int price, int index, MerchantMenu handler) {
         try {
             String[] parts = config.split(":");
             String targetName = parts[0].trim().toLowerCase();
@@ -228,23 +226,37 @@ public class VillagerReroller extends Module {
         return false;
     }
 
-    private void performLockBuy(int tradeIndex, MerchantScreenHandler handler) {
-        TradeOffer offer = handler.getRecipes().get(tradeIndex);
-        int emeraldsNeeded = offer.getOriginalFirstBuyItem().getCount();
+    private void performLockBuy(int tradeIndex, MerchantMenu handler) {
+        MerchantOffer offer = handler.getOffers().get(tradeIndex);
+        int emeraldsNeeded = offer.getBaseCostA().getCount();
 
         if (getInventoryCount(Items.EMERALD) >= emeraldsNeeded && getInventoryCount(Items.BOOK) >= 1) {
-            mc.getNetworkHandler().sendPacket(new SelectMerchantTradeC2SPacket(tradeIndex));
-            mc.interactionManager.clickSlot(handler.syncId, 2, 0, SlotActionType.QUICK_MOVE, mc.player);
+            mc.getConnection().send(new ServerboundSelectTradePacket(tradeIndex));
+            // Mirror the selection locally so the client knows about the result it is about to pick up.
+            handler.setSelectionHint(tradeIndex);
+            handler.tryMoveItems(tradeIndex);
+
+            // Shift-clicking the result would keep buying until the payment runs out, one book is enough to lock the trade.
+            mc.gameMode.handleContainerInput(handler.containerId, 2, 0, ContainerInput.PICKUP, mc.player);
+            putCursorStackInInventory(handler);
             ChatUtils.info("Trade locked!");
         } else {
             ChatUtils.error("Could not lock trade: Missing emeralds or books.");
         }
     }
 
-    private int getInventoryCount(net.minecraft.item.Item item) {
+    private void putCursorStackInInventory(MerchantMenu handler) {
+        for (int i = 3; i < handler.slots.size() && !handler.getCarried().isEmpty(); i++) {
+            if (!handler.getSlot(i).hasItem()) {
+                mc.gameMode.handleContainerInput(handler.containerId, i, 0, ContainerInput.PICKUP, mc.player);
+            }
+        }
+    }
+
+    private int getInventoryCount(net.minecraft.world.item.Item item) {
         int count = 0;
-        for (int i = 0; i < mc.player.getInventory().size(); i++) {
-            ItemStack stack = mc.player.getInventory().getStack(i);
+        for (int i = 0; i < mc.player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = mc.player.getInventory().getItem(i);
             if (stack.getItem() == item) count += stack.getCount();
         }
         return count;
@@ -253,52 +265,61 @@ public class VillagerReroller extends Module {
     private boolean isTargetMatch(String foundName, String targetName) {
         String lowerFound = foundName.toLowerCase();
         if (lowerFound.equals(targetName)) return true;
+
+        // "protection" is an enchantment of its own, so it shouldn't match "Fire Protection" and the like.
+        if (isEnchantmentName(targetName)) return false;
+
         for (String word : lowerFound.split(" ")) {
             if (word.equals(targetName)) return true;
         }
         return false;
     }
 
+    private boolean isEnchantmentName(String name) {
+        return mc.level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).listElements()
+            .anyMatch(enchantment -> enchantment.value().description().getString().equalsIgnoreCase(name));
+    }
+
     private void notifyPerfectMatch(String name, int level, int price) {
         playMatchSound();
-        mc.player.sendMessage(Text.literal("PERFECT MATCH: ").setStyle(Style.EMPTY.withColor(GREEN.getPacked()))
-            .append(Text.literal(name + " " + level).setStyle(Style.EMPTY.withColor(YELLOW.getPacked())))
-            .append(Text.literal(" (").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY)))
-            .append(Text.literal(price + " emeralds").setStyle(Style.EMPTY.withColor(GREEN.getPacked())))
-            .append(Text.literal(")").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY))), false);
+        mc.player.sendSystemMessage(Component.literal("PERFECT MATCH: ").setStyle(Style.EMPTY.withColor(GREEN.getPacked()))
+            .append(Component.literal(name + " " + level).setStyle(Style.EMPTY.withColor(YELLOW.getPacked())))
+            .append(Component.literal(" (").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY)))
+            .append(Component.literal(price + " emeralds").setStyle(Style.EMPTY.withColor(GREEN.getPacked())))
+            .append(Component.literal(")").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY))));
     }
 
     private void notifyNearMatch(String name, int level, int price) {
         playMatchSound();
-        mc.player.sendMessage(Text.literal("NEAR MATCH: ").setStyle(Style.EMPTY.withColor(ORANGE.getPacked()))
-            .append(Text.literal(name + " " + level).setStyle(Style.EMPTY.withColor(YELLOW.getPacked())))
-            .append(Text.literal(" at ").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY)))
-            .append(Text.literal(price + " emeralds").setStyle(Style.EMPTY.withColor(ORANGE.getPacked()))), false);
+        mc.player.sendSystemMessage(Component.literal("NEAR MATCH: ").setStyle(Style.EMPTY.withColor(ORANGE.getPacked()))
+            .append(Component.literal(name + " " + level).setStyle(Style.EMPTY.withColor(YELLOW.getPacked())))
+            .append(Component.literal(" at ").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY)))
+            .append(Component.literal(price + " emeralds").setStyle(Style.EMPTY.withColor(ORANGE.getPacked()))));
 
-        mc.player.sendMessage(Text.literal("Press ").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY))
-            .append(Text.literal("LEFT CLICK").setStyle(Style.EMPTY.withColor(BLUE.getPacked())))
-            .append(Text.literal(" to continue or ").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY)))
-            .append(Text.literal("DISABLE MODULE").setStyle(Style.EMPTY.withColor(ORANGE.getPacked())))
-            .append(Text.literal(" to stop.").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY))), false);
+        mc.player.sendSystemMessage(Component.literal("Press ").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY))
+            .append(Component.literal("LEFT CLICK").setStyle(Style.EMPTY.withColor(BLUE.getPacked())))
+            .append(Component.literal(" to continue or ").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY)))
+            .append(Component.literal("DISABLE MODULE").setStyle(Style.EMPTY.withColor(ORANGE.getPacked())))
+            .append(Component.literal(" to stop.").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY))));
     }
 
     private void logSkippedTrade(String name, int level, int price) {
-        mc.player.sendMessage(Text.literal("Skipping: ").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY))
-            .append(Text.literal(name + " " + level + " ").setStyle(Style.EMPTY.withColor(YELLOW.getPacked())))
-            .append(Text.literal("(").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY)))
-            .append(Text.literal(price + " emeralds").setStyle(Style.EMPTY.withColor(GREEN.getPacked())))
-            .append(Text.literal(")").setStyle(Style.EMPTY.withFormatting(Formatting.GRAY))), false);
+        mc.player.sendSystemMessage(Component.literal("Skipping: ").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY))
+            .append(Component.literal(name + " " + level + " ").setStyle(Style.EMPTY.withColor(YELLOW.getPacked())))
+            .append(Component.literal("(").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY)))
+            .append(Component.literal(price + " emeralds").setStyle(Style.EMPTY.withColor(GREEN.getPacked())))
+            .append(Component.literal(")").setStyle(Style.EMPTY.withColor(ChatFormatting.GRAY))));
     }
 
     private void playMatchSound() {
         if (playSound.get() && mc.player != null) {
-            mc.world.playSound(mc.player, mc.player.getBlockPos(), SoundEvents.ENTITY_EXPERIENCE_ORB_PICKUP, mc.player.getSoundCategory(), 1f, 1f);
+            mc.level.playSound(mc.player, mc.player.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP, mc.player.getSoundSource(), 1f, 1f);
         }
     }
 
     private int findLecternSlot() {
         for (int i = 0; i < 9; i++) {
-            if (mc.player.getInventory().getStack(i).isOf(Items.LECTERN)) return i;
+            if (mc.player.getInventory().getItem(i).getItem() == Items.LECTERN) return i;
         }
         return -1;
     }
@@ -314,7 +335,7 @@ public class VillagerReroller extends Module {
 
     @EventHandler
     private void onInteractEntitySelect(InteractEntityEvent event) {
-        if (state == State.SELECTING_VILLAGER && event.entity instanceof VillagerEntity villager) {
+        if (state == State.SELECTING_VILLAGER && event.entity instanceof Villager villager) {
             targetVillager = villager;
             state = State.BREAKING;
             event.cancel();

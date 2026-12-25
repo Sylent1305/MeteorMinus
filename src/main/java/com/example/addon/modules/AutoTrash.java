@@ -6,13 +6,16 @@ import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.client.gui.screen.ingame.HandledScreen;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.screen.slot.Slot;
-import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.inventory.ContainerInput;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class AutoTrash extends Module
@@ -74,6 +77,8 @@ public class AutoTrash extends Module
     private int timer;
     private int dumpTimer;
     private boolean sentCommand;
+    private AbstractContainerMenu previousMenu;
+    private final List<Integer> attemptedSlots = new ArrayList<>();
 
     public AutoTrash()
     {
@@ -91,7 +96,7 @@ public class AutoTrash extends Module
     @EventHandler
     private void onTick(TickEvent.Pre event)
     {
-        if (mc.player == null || mc.world == null)
+        if (mc.player == null || mc.level == null)
         {
             sentCommand = false;
             return;
@@ -110,19 +115,21 @@ public class AutoTrash extends Module
                 timer = delay.get();
                 return;
             }
+            previousMenu = mc.player.containerMenu;
+            attemptedSlots.clear();
             ChatUtils.sendPlayerMsg("/trash");
             sentCommand = true;
             return;
         }
 
-        if (mc.currentScreen instanceof HandledScreen<?>)
+        if (mc.gui.screen() instanceof AbstractContainerScreen<?> screen && isTrashMenu(screen.getMenu()))
         {
             if (massDump.get())
             {
-                while (dumpOneItem((HandledScreen<?>) mc.currentScreen))
+                while (dumpOneItem(screen))
                 {
                 }
-                mc.player.closeHandledScreen();
+                mc.player.closeContainer();
                 sentCommand = false;
                 timer = delay.get();
             }
@@ -133,13 +140,13 @@ public class AutoTrash extends Module
                     dumpTimer--;
                     return;
                 }
-                if (dumpOneItem((HandledScreen<?>) mc.currentScreen))
+                if (dumpOneItem(screen))
                 {
                     dumpTimer = delayDump.get();
                 }
                 else
                 {
-                    mc.player.closeHandledScreen();
+                    mc.player.closeContainer();
                     sentCommand = false;
                     timer = delay.get();
                 }
@@ -156,6 +163,12 @@ public class AutoTrash extends Module
         }
     }
 
+    /** Ignores the player's own inventory and any container that was already open before /trash was sent. */
+    private boolean isTrashMenu(AbstractContainerMenu menu)
+    {
+        return menu != mc.player.inventoryMenu && menu != previousMenu;
+    }
+
     private boolean shouldTrash(Item item)
     {
         boolean contains = items.get().contains(item);
@@ -164,9 +177,10 @@ public class AutoTrash extends Module
 
     private boolean hasTrashableItems()
     {
-        for (int i = 0; i < mc.player.getInventory().size(); i++)
+        // Only the main inventory, armor and offhand can't be moved into the trash bin.
+        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++)
         {
-            ItemStack stack = mc.player.getInventory().getStack(i);
+            ItemStack stack = mc.player.getInventory().getItem(i);
             if (!stack.isEmpty() && shouldTrash(stack.getItem()))
             {
                 return true;
@@ -175,18 +189,20 @@ public class AutoTrash extends Module
         return false;
     }
 
-    private boolean dumpOneItem(HandledScreen<?> screen)
+    private boolean dumpOneItem(AbstractContainerScreen<?> screen)
     {
-        for (int i = 0; i < screen.getScreenHandler().slots.size(); i++)
+        for (int i = 0; i < screen.getMenu().slots.size(); i++)
         {
-            Slot slot = screen.getScreenHandler().slots.get(i);
-            if (!slot.hasStack() || slot.inventory != mc.player.getInventory())
+            Slot slot = screen.getMenu().slots.get(i);
+            // Skip slots that were already clicked, they stay filled when the trash bin is full.
+            if (!slot.hasItem() || slot.container != mc.player.getInventory() || attemptedSlots.contains(i))
             {
                 continue;
             }
-            if (shouldTrash(slot.getStack().getItem()))
+            if (shouldTrash(slot.getItem().getItem()))
             {
-                mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, i, 0, SlotActionType.QUICK_MOVE, mc.player);
+                attemptedSlots.add(i);
+                mc.gameMode.handleContainerInput(screen.getMenu().containerId, i, 0, ContainerInput.QUICK_MOVE, mc.player);
                 return true;
             }
         }

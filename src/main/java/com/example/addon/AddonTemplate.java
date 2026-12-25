@@ -13,7 +13,7 @@ import meteordevelopment.meteorclient.systems.hud.HudGroup;
 import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Modules;
 import org.slf4j.Logger;
-import net.minecraft.item.Items;
+import net.minecraft.world.item.Items;
 import com.example.addon.modules.AutoSell;
 import com.example.addon.modules.AutoTrash;
 
@@ -21,7 +21,7 @@ public class AddonTemplate extends MeteorAddon {
     public static final Logger LOG = LogUtils.getLogger();
     public static final Category CATEGORY = new Category("MeteorMinus");
     public static final HudGroup HUD_GROUP = new HudGroup("MeteorMinus");
-    public static final Category METEOR_MINUS = new Category("MeteorMinus", Items.BARRIER.getDefaultStack());
+    public static final Category METEOR_MINUS = new Category("MeteorMinus", Items.BARRIER::getDefaultInstance);
     @Override
     public void onInitialize() {
         LOG.info("Initializing MeteorMinus");
@@ -53,6 +53,6 @@ public class AddonTemplate extends MeteorAddon {
 
     @Override
     public GithubRepo getRepo() {
-        return new GithubRepo("MeteorMinus", "meteor-minus");
+        return new GithubRepo("Sylent1305", "MeteorMinus");
     }
 }

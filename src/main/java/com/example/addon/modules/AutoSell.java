@@ -7,18 +7,18 @@ import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.meteorclient.utils.player.ChatUtils;
 import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
-import net.minecraft.client.gui.screen.ingame.HandledScreen;
-import net.minecraft.client.gui.screen.ingame.InventoryScreen;
-import net.minecraft.item.Item;
-import net.minecraft.item.Items;
-import net.minecraft.screen.slot.Slot;
-import net.minecraft.screen.slot.SlotActionType;
-import net.minecraft.util.Hand;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.util.math.Vec3d;
+import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -104,12 +104,19 @@ public class AutoSell extends Module
     {
         Idle,
         Stealing,
+        SendingSell,
         OpeningSell,
         Dumping,
         Reopening
     }
 
+    // The server handles a close-container packet later than a command sent right after it, which would close the
+    // freshly opened sell GUI. Waiting a few ticks between the two keeps them in order.
+    private static final int SELL_COMMAND_DELAY = 5;
+    private static final int SELL_OPEN_TIMEOUT = 100;
+
     private State state = State.Idle;
+    private int openTicks;
     private int timer;
     private BlockPos lastChestPos;
     private boolean chestEmpty;
@@ -133,7 +140,7 @@ public class AutoSell extends Module
     @EventHandler
     private void onTick(TickEvent.Pre event)
     {
-        if (mc.player == null || mc.world == null)
+        if (mc.player == null || mc.level == null)
         {
             state = State.Idle;
             return;
@@ -149,9 +156,9 @@ public class AutoSell extends Module
         {
             case Idle ->
             {
-                if (mc.currentScreen instanceof GenericContainerScreen)
+                if (mc.gui.screen() instanceof ContainerScreen)
                 {
-                    if (mc.crosshairTarget instanceof BlockHitResult hr)
+                    if (mc.hitResult instanceof BlockHitResult hr)
                     {
                         lastChestPos = hr.getBlockPos();
                     }
@@ -162,27 +169,27 @@ public class AutoSell extends Module
             }
             case Stealing ->
             {
-                if (!(mc.currentScreen instanceof GenericContainerScreen screen))
+                if (!(mc.gui.screen() instanceof ContainerScreen screen))
                 {
                     state = State.Idle;
                     return;
                 }
 
-                if (mc.player.getInventory().getEmptySlot() == -1)
+                if (mc.player.getInventory().getFreeSlot() == -1)
                 {
                     chestEmpty = false;
-                    mc.player.closeHandledScreen();
+                    mc.player.closeContainer();
                     startSelling();
                     return;
                 }
 
                 if (massSteal.get())
                 {
-                    while (stealOneItem(screen) && mc.player.getInventory().getEmptySlot() != -1)
+                    while (stealOneItem(screen) && mc.player.getInventory().getFreeSlot() != -1)
                     {
                     }
 
-                    if (mc.player.getInventory().getEmptySlot() == -1)
+                    if (mc.player.getInventory().getFreeSlot() == -1)
                     {
                         chestEmpty = false;
                     }
@@ -191,7 +198,7 @@ public class AutoSell extends Module
                         chestEmpty = !canStealMore(screen);
                     }
 
-                    mc.player.closeHandledScreen();
+                    mc.player.closeContainer();
                     startSelling();
                 }
                 else
@@ -199,7 +206,7 @@ public class AutoSell extends Module
                     if (!stealOneItem(screen))
                     {
                         chestEmpty = true;
-                        mc.player.closeHandledScreen();
+                        mc.player.closeContainer();
                         startSelling();
                     }
                     else
@@ -208,16 +215,28 @@ public class AutoSell extends Module
                     }
                 }
             }
+            case SendingSell ->
+            {
+                ChatUtils.sendPlayerMsg(sellCommand.get());
+                state = State.OpeningSell;
+                openTicks = 0;
+                timer = 10;
+            }
             case OpeningSell ->
             {
-                if (mc.currentScreen instanceof HandledScreen && !(mc.currentScreen instanceof InventoryScreen))
+                if (mc.gui.screen() instanceof AbstractContainerScreen && !(mc.gui.screen() instanceof InventoryScreen))
                 {
                     state = State.Dumping;
+                }
+                else if (++openTicks > SELL_OPEN_TIMEOUT)
+                {
+                    error("No sell GUI opened after \"%s\".", sellCommand.get());
+                    state = State.Idle;
                 }
             }
             case Dumping ->
             {
-                if (!(mc.currentScreen instanceof HandledScreen<?> screen) || mc.currentScreen instanceof InventoryScreen)
+                if (!(mc.gui.screen() instanceof AbstractContainerScreen<?> screen) || mc.gui.screen() instanceof InventoryScreen)
                 {
                     state = State.Idle;
                     return;
@@ -252,7 +271,7 @@ public class AutoSell extends Module
 
                 Rotations.rotate(Rotations.getYaw(lastChestPos), Rotations.getPitch(lastChestPos), () ->
                 {
-                    mc.interactionManager.interactBlock(mc.player, Hand.MAIN_HAND, new BlockHitResult(new Vec3d(lastChestPos.getX(), lastChestPos.getY(), lastChestPos.getZ()), Direction.UP, lastChestPos, false));
+                    mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, new BlockHitResult(new Vec3(lastChestPos.getX(), lastChestPos.getY(), lastChestPos.getZ()), Direction.UP, lastChestPos, false));
                 });
 
                 state = State.Idle;
@@ -263,15 +282,14 @@ public class AutoSell extends Module
 
     private void startSelling()
     {
-        ChatUtils.sendPlayerMsg(sellCommand.get());
-        state = State.OpeningSell;
-        timer = 10;
+        state = State.SendingSell;
+        timer = SELL_COMMAND_DELAY;
         attemptedSlots.clear();
     }
 
     private void finishDumping()
     {
-        mc.player.closeHandledScreen();
+        mc.player.closeContainer();
         if (repeatedSelling.get() && lastChestPos != null && !chestEmpty)
         {
             state = State.Reopening;
@@ -283,12 +301,12 @@ public class AutoSell extends Module
         }
     }
 
-    private boolean canStealMore(GenericContainerScreen screen)
+    private boolean canStealMore(ContainerScreen screen)
     {
-        for (int i = 0; i < screen.getScreenHandler().slots.size(); i++)
+        for (int i = 0; i < screen.getMenu().slots.size(); i++)
         {
-            Slot slot = screen.getScreenHandler().slots.get(i);
-            if (slot.inventory != mc.player.getInventory() && slot.hasStack())
+            Slot slot = screen.getMenu().slots.get(i);
+            if (slot.container != mc.player.getInventory() && slot.hasItem())
             {
                 if (antiHopper.get() && attemptedSlots.contains(i))
                 {
@@ -300,18 +318,18 @@ public class AutoSell extends Module
         return false;
     }
 
-    private boolean stealOneItem(GenericContainerScreen screen)
+    private boolean stealOneItem(ContainerScreen screen)
     {
-        for (int i = 0; i < screen.getScreenHandler().slots.size(); i++)
+        for (int i = 0; i < screen.getMenu().slots.size(); i++)
         {
-            Slot slot = screen.getScreenHandler().slots.get(i);
-            if (slot.inventory != mc.player.getInventory() && slot.hasStack())
+            Slot slot = screen.getMenu().slots.get(i);
+            if (slot.container != mc.player.getInventory() && slot.hasItem())
             {
                 if (antiHopper.get() && attemptedSlots.contains(i))
                 {
                     continue;
                 }
-                mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, i, 0, SlotActionType.QUICK_MOVE, mc.player);
+                mc.gameMode.handleContainerInput(screen.getMenu().containerId, i, 0, ContainerInput.QUICK_MOVE, mc.player);
                 attemptedSlots.add(i);
                 return true;
             }
@@ -319,20 +337,22 @@ public class AutoSell extends Module
         return false;
     }
 
-    private boolean dumpOneItem(HandledScreen<?> screen)
+    private boolean dumpOneItem(AbstractContainerScreen<?> screen)
     {
-        for (int i = 0; i < screen.getScreenHandler().slots.size(); i++)
+        for (int i = 0; i < screen.getMenu().slots.size(); i++)
         {
-            Slot slot = screen.getScreenHandler().slots.get(i);
-            if (slot.inventory == mc.player.getInventory() && slot.hasStack())
+            Slot slot = screen.getMenu().slots.get(i);
+            // Skip slots that were already clicked, they stay filled when the sell GUI is full.
+            if (slot.container == mc.player.getInventory() && slot.hasItem() && !attemptedSlots.contains(i))
             {
-                Item item = slot.getStack().getItem();
+                Item item = slot.getItem().getItem();
                 boolean contains = filterItems.get().contains(item);
                 boolean shouldSell = (mode.get() == Mode.Whitelist) ? contains : !contains;
 
                 if (shouldSell)
                 {
-                    mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, i, 0, SlotActionType.QUICK_MOVE, mc.player);
+                    attemptedSlots.add(i);
+                    mc.gameMode.handleContainerInput(screen.getMenu().containerId, i, 0, ContainerInput.QUICK_MOVE, mc.player);
                     return true;
                 }
             }

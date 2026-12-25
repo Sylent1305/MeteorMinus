@@ -5,10 +5,10 @@ import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.modules.Module;
 import meteordevelopment.orbit.EventHandler;
-import net.minecraft.client.gui.screen.ingame.CraftingScreen;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.client.gui.screens.inventory.CraftingScreen;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.inventory.ContainerInput;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -107,7 +107,7 @@ public class AutoCraft extends Module
     @EventHandler
     private void onTick(TickEvent.Pre event)
     {
-        if (mc.player == null || !(mc.currentScreen instanceof CraftingScreen screen))
+        if (mc.player == null || !(mc.gui.screen() instanceof CraftingScreen screen))
         {
             return;
         }
@@ -118,7 +118,7 @@ public class AutoCraft extends Module
             return;
         }
 
-        ItemStack resultStack = screen.getScreenHandler().getSlot(0).getStack();
+        ItemStack resultStack = screen.getMenu().getSlot(0).getItem();
 
         if (!resultStack.isEmpty() && isTargetResult(resultStack))
         {
@@ -131,7 +131,7 @@ public class AutoCraft extends Module
         {
             int gridSlot = i + 1;
 
-            ItemStack currentInGrid = screen.getScreenHandler().getSlot(gridSlot).getStack();
+            ItemStack currentInGrid = screen.getMenu().getSlot(gridSlot).getItem();
             boolean needsItem = stackMove.get() ? currentInGrid.isEmpty() : currentInGrid.getCount() < gridAmounts.get(i).get();
 
             if (needsItem)
@@ -163,9 +163,9 @@ public class AutoCraft extends Module
 
         Item target = targets.get(0);
 
-        for (int i = 10; i < screen.getScreenHandler().slots.size(); i++)
+        for (int i = 10; i < screen.getMenu().slots.size(); i++)
         {
-            ItemStack invStack = screen.getScreenHandler().getSlot(i).getStack();
+            ItemStack invStack = screen.getMenu().getSlot(i).getItem();
 
             if (invStack.getItem() == target)
             {
@@ -186,11 +186,11 @@ public class AutoCraft extends Module
             return false;
         }
 
-        for (int i = 10; i < screen.getScreenHandler().slots.size(); i++)
+        for (int i = 10; i < screen.getMenu().slots.size(); i++)
         {
-            ItemStack invStack = screen.getScreenHandler().getSlot(i).getStack();
+            ItemStack invStack = screen.getMenu().getSlot(i).getItem();
 
-            if (stripColor(invStack.getName().getString()).trim().equalsIgnoreCase(targetName))
+            if (stripColor(invStack.getHoverName().getString()).trim().equalsIgnoreCase(targetName))
             {
                 doClick(screen, i, gridSlot);
                 return true;
@@ -204,14 +204,14 @@ public class AutoCraft extends Module
     {
         if (stackMove.get())
         {
-            mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, from, 0, SlotActionType.PICKUP, mc.player);
-            mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, to, 0, SlotActionType.PICKUP, mc.player);
+            mc.gameMode.handleContainerInput(screen.getMenu().containerId, from, 0, ContainerInput.PICKUP, mc.player);
+            mc.gameMode.handleContainerInput(screen.getMenu().containerId, to, 0, ContainerInput.PICKUP, mc.player);
         }
         else
         {
-            mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, from, 0, SlotActionType.PICKUP, mc.player);
-            mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, to, 1, SlotActionType.PICKUP, mc.player);
-            mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, from, 0, SlotActionType.PICKUP, mc.player);
+            mc.gameMode.handleContainerInput(screen.getMenu().containerId, from, 0, ContainerInput.PICKUP, mc.player);
+            mc.gameMode.handleContainerInput(screen.getMenu().containerId, to, 1, ContainerInput.PICKUP, mc.player);
+            mc.gameMode.handleContainerInput(screen.getMenu().containerId, from, 0, ContainerInput.PICKUP, mc.player);
         }
     }
 
@@ -222,18 +222,18 @@ public class AutoCraft extends Module
             return !vanillaResult.get().isEmpty() && stack.getItem() == vanillaResult.get().get(0);
         }
 
-        return stripColor(stack.getName().getString()).trim().equalsIgnoreCase(customResultName.get().trim());
+        return stripColor(stack.getHoverName().getString()).trim().equalsIgnoreCase(customResultName.get().trim());
     }
 
     private void takeResult(CraftingScreen screen)
     {
         if (dropCraft.get())
         {
-            mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, 0, 1, SlotActionType.THROW, mc.player);
+            mc.gameMode.handleContainerInput(screen.getMenu().containerId, 0, 1, ContainerInput.THROW, mc.player);
         }
         else
         {
-            mc.interactionManager.clickSlot(screen.getScreenHandler().syncId, 0, 0, SlotActionType.QUICK_MOVE, mc.player);
+            mc.gameMode.handleContainerInput(screen.getMenu().containerId, 0, 0, ContainerInput.QUICK_MOVE, mc.player);
         }
     }
 
